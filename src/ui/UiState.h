@@ -6,11 +6,13 @@
 #include "storagecleaner/HistoryEntry.h"
 #include "storagecleaner/ItemGrouping.h"
 #include "storagecleaner/ProgressState.h"
+#include "storagecleaner/RecycleRestore.h"
 #include "storagecleaner/ScanResult.h"
 #include "storagecleaner/Scanner.h"
 
 #include <atomic>
 #include <chrono>
+#include <filesystem>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -67,12 +69,25 @@ struct BucketView {
     bool rowsDirty = true;
 };
 
-// Geometria publicada pelo painel só no --ui-selftest, para o roteiro saber
-// onde injetar o mouse (hover numa fatia da rosca).
+// Geometria publicada pelos painéis só no --ui-selftest*, para o roteiro saber
+// onde injetar o mouse (hover numa fatia da rosca, cliques em botões).
 struct SelfTestProbe {
     ImVec2 donutCenter{};
     float donutRadius = 0.0f;
     int donutHovered = -1;
+    struct Rect {
+        ImVec2 min{}, max{};
+    };
+    // Widgets clicáveis do frame, por id ("limpar", "sel:<caminho>"...) —
+    // ver UiState::ProbeLastItem.
+    std::map<std::string, Rect> widgets;
+};
+
+// Resultado de um "Restaurar" do Histórico, absorvido pelo Tick().
+struct RestoreOutcome {
+    std::chrono::system_clock::time_point entryTimestamp;
+    std::vector<std::wstring> paths;
+    std::vector<RestoreStatus> statuses;
 };
 
 // Todo o estado que a janela ImGui lê/escreve a cada frame. Fica de propósito
@@ -124,6 +139,25 @@ struct UiState {
     // Histórico (aba Histórico), recarregado ao abrir a aba.
     std::vector<HistoryEntry> history;
     std::atomic<bool> historyLoaded{false};
+    // Quantos itens de cada history[i] ainda dá para restaurar. Cache: a aba
+    // desenha todo frame e o histórico pode ter 500 x 5000 itens. Chamar
+    // RefreshHistoryRestorable() sempre que `history` mudar.
+    std::vector<std::size_t> historyRestorable;
+    void RefreshHistoryRestorable();
+    // Arquivo do histórico; vazio = %APPDATA%\StorageCleaner\history.json. O
+    // --ui-selftest-limpeza aponta para a pasta dele, nunca para a do usuário.
+    std::filesystem::path historyPath;
+
+    // "Restaurar" do Histórico: worker própria (COM + I/O na Lixeira).
+    std::thread restoreThread;
+    std::atomic<bool> restoring{false};
+    // Ligado ao fechar o app: um "Restaurar tudo" longo para no próximo item.
+    std::atomic<bool> restoreCancel{false};
+    std::mutex restoreMutex;
+    std::optional<RestoreOutcome> pendingRestore;
+    // Resumo da última restauração, mostrado no topo da aba Histórico.
+    std::string restoreSummary;
+    bool restoreHadProblems = false;
 
     // Segundo plano / bandeja. A varredura leve roda em worker thread própria
     // (mesmo padrão de scan/clean) porque, apesar do nome, ainda faz I/O
@@ -193,6 +227,11 @@ struct UiState {
 
     void StartScan(bool triggeredByAutoClean = false);
     void StartClean(const std::vector<ScanItem>& selected, bool automatic);
+    // Devolve da Lixeira os itens `itemIndices` da limpeza history[historyIndex].
+    void StartRestore(std::size_t historyIndex, const std::vector<std::size_t>& itemIndices);
+    // --ui-selftest*: guarda o retângulo do último widget desenhado com `id`,
+    // para o roteiro clicar nele. Fora do self-test não faz nada.
+    void ProbeLastItem(const std::string& id);
     // Chamado uma vez por frame: absorve resultados prontos das worker
     // threads e roda o timer de agendamento. Mantém toda a lógica de estado
     // fora dos arquivos *Panel.cpp, que só desenham.
@@ -233,6 +272,8 @@ struct UiState {
         bool anyPermanent = false;
         // Órfãos marcados com chance Média/Alta de o app ainda existir.
         std::size_t riskyHeuristic = 0;
+        // Pontos de restauração: o WMI não informa o tamanho (0 = desconhecido).
+        std::size_t unknownSize = 0;
     };
     // Resumo da seleção sem copiar ScanItem (que carrega dois wstring cada) —
     // usado nos pontos desenhados a cada frame (total selecionado, modal de
@@ -263,6 +304,10 @@ struct UiState {
         }
         if (lightScanThread.joinable()) {
             lightScanThread.join();
+        }
+        if (restoreThread.joinable()) {
+            restoreCancel.store(true);
+            restoreThread.join();
         }
     }
 };

@@ -1,11 +1,13 @@
 #pragma once
 
+#include "App.h"
 #include "UiState.h"
 
 #include <d3d11.h>
 
 #include <cfloat>
 #include <chrono>
+#include <filesystem>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -20,11 +22,16 @@ namespace storagecleaner::ui {
 // salva um PNG de cada tela lido direto do back buffer do DirectX (a captura
 // de tela externa não enxerga o conteúdo DX11) e um report.txt com as
 // asserções. RunApp devolve o nº de falhas como exit code.
+
 class SelfTest {
 public:
-    SelfTest(UiState& state, std::wstring outDir);
+    SelfTest(UiState& state, std::wstring outDir, SelfTestKind kind = SelfTestKind::Screens);
+    // CleanRestore: garante que nada do teste sobra, mesmo se o roteiro parou.
+    ~SelfTest();
+    SelfTest(const SelfTest&) = delete;
+    SelfTest& operator=(const SelfTest&) = delete;
 
-    // Preenche UiState com o resultado/unidades fictícios.
+    // Preenche UiState com o resultado/unidades fictícios (ou os dummies reais).
     void LoadFixture();
     // Entre o NewFrame do backend Win32 e ImGui::NewFrame: aplica a ação do
     // passo atual e injeta a posição do mouse.
@@ -44,9 +51,19 @@ private:
         // categoria, rolar, tooltip) leva alguns frames para assentar.
         int frames = 4;
         bool measureFrameTime = false;
+        // Widget a clicar ao começar o passo (id de UiState::ProbeLastItem).
+        std::string click;
+        // Espera esta condição (até 20 s) antes de conferir e capturar.
+        std::function<bool()> waitUntil;
     };
 
     void BuildScript();
+    void BuildCleanRestoreScript();
+    void BuildRestorePointsScript();
+    void LoadRestorePointsFixture();
+    void LoadCleanFixture();
+    void CleanupTestFiles();
+    void StartClick(const std::string& id);
     void Check(bool ok, const std::string& description);
     void Info(const std::string& line);
     std::size_t BucketIndex(Category c) const;
@@ -56,6 +73,20 @@ private:
 
     UiState& state_;
     std::wstring outDir_;
+    bool shadowOracleOk_ = true;
+    SelfTestKind kind_;
+    // Clique em andamento: 1 = mouse já está no widget, 2 = botão apertado.
+    int clickPhase_ = 0;
+    bool waitDone_ = false;
+    int framesAfterWait_ = 0;
+    std::chrono::steady_clock::time_point waitStart_{};
+    // CleanRestore: pasta e arquivos-dummy do teste.
+    std::filesystem::path testDir_;
+    std::vector<std::filesystem::path> dummyFiles_;
+    std::vector<std::string> dummyContents_;
+    bool cleanupDone_ = true;
+    // RestorePoints: contagem independente (vssadmin) para conferir a tela.
+    std::size_t expectedShadows_ = 0;
     std::vector<Step> steps_;
     std::size_t stepIndex_ = 0;
     int framesInStep_ = 0;

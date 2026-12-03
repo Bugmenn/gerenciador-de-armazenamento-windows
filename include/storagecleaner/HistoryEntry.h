@@ -14,6 +14,8 @@ struct HistoryItemRecord {
     std::wstring path;
     std::uint64_t sizeBytes = 0;
     Category category;
+    // Devolvido da Lixeira pelo botão "Restaurar" do Histórico.
+    bool restored = false;
 };
 
 // Um registro por execução de limpeza concluída (não por varredura sem
@@ -43,5 +45,10 @@ struct HistoryEntry {
     // bytes são o que *seria* liberado.
     bool wasDryRun = false;
 };
+
+// Item que o "Restaurar" do Histórico ainda pode devolver da Lixeira.
+inline bool CanRestoreItem(const HistoryEntry& entry, const HistoryItemRecord& item) {
+    return !entry.wasDryRun && !IsPermanentCategory(item.category) && !item.restored;
+}
 
 } // namespace storagecleaner

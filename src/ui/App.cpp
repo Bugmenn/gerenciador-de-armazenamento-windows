@@ -235,13 +235,15 @@ void SaveWindowPlacementToDisk(HWND hwnd) {
 
 } // namespace
 
-int RunApp(bool startMinimized, bool dryRun, bool testBalloons, const std::wstring& selfTestDir) {
+int RunApp(bool startMinimized, bool dryRun, bool testBalloons, const std::wstring& selfTestDir,
+           SelfTestKind selfTestKind) {
     const bool selfTestMode = !selfTestDir.empty();
     UiState state;
     // O self-test não lê nem grava config.json: roda com a config padrão,
     // isolado do que o usuário configurou.
     state.config = selfTestMode ? Config{} : LoadConfig();
-    state.dryRun = dryRun || selfTestMode;
+    // --ui-selftest-limpeza limpa de verdade, mas só os dummies que cria.
+    state.dryRun = dryRun || (selfTestMode && selfTestKind != SelfTestKind::CleanRestore);
     state.testBalloons = testBalloons;
     state.selfTest = selfTestMode;
     g_uiState = &state;
@@ -323,7 +325,7 @@ int RunApp(bool startMinimized, bool dryRun, bool testBalloons, const std::wstri
     std::optional<SelfTest> selfTest;
     int exitCode = 0;
     if (selfTestMode) {
-        selfTest.emplace(state, selfTestDir);
+        selfTest.emplace(state, selfTestDir, selfTestKind);
         selfTest->LoadFixture();
     }
 
@@ -385,19 +387,27 @@ int RunApp(bool startMinimized, bool dryRun, bool testBalloons, const std::wstri
             auto flagsFor = [&](int tab) {
                 return requested == tab ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
             };
-            if (ImGui::BeginTabItem("Painel", nullptr, flagsFor(0))) {
+            bool tabOpen = ImGui::BeginTabItem("Painel", nullptr, flagsFor(0));
+            state.ProbeLastItem("aba:painel");
+            if (tabOpen) {
                 DrawDashboardPanel(state);
                 ImGui::EndTabItem();
             }
-            if (ImGui::BeginTabItem("Resultados", nullptr, flagsFor(1))) {
+            tabOpen = ImGui::BeginTabItem("Resultados", nullptr, flagsFor(1));
+            state.ProbeLastItem("aba:resultados");
+            if (tabOpen) {
                 DrawResultsPanel(state);
                 ImGui::EndTabItem();
             }
-            if (ImGui::BeginTabItem("Configurações", nullptr, flagsFor(2))) {
+            tabOpen = ImGui::BeginTabItem("Configurações", nullptr, flagsFor(2));
+            state.ProbeLastItem("aba:configuracoes");
+            if (tabOpen) {
                 DrawSettingsPanel(state);
                 ImGui::EndTabItem();
             }
-            if (ImGui::BeginTabItem("Histórico", nullptr, flagsFor(3))) {
+            tabOpen = ImGui::BeginTabItem("Histórico", nullptr, flagsFor(3));
+            state.ProbeLastItem("aba:historico");
+            if (tabOpen) {
                 DrawHistoryPanel(state);
                 ImGui::EndTabItem();
             }

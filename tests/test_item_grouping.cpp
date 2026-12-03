@@ -122,9 +122,24 @@ void TestGroupingByExistenceChance() {
           "filtro vale dentro dos níveis");
 }
 
+void TestCollectSelectedItems() {
+    ScanResult result;
+    result.buckets.resize(2);
+    result.buckets[0].items = {Item(L"C:\\a", 1), Item(L"C:\\b", 2), Item(L"C:\\c", 3)};
+    result.buckets[1].items = {Item(L"D:\\x", 4), Item(L"D:\\y", 5)};
+    // Bucket 1 com seleção mais curta que os itens: o resto conta desmarcado.
+    std::vector<std::vector<bool>> selection = {{true, false, true}, {true}};
+    auto selected = CollectSelectedItems(result, selection);
+    Check(selected.size() == 3 && selected[0].path == L"C:\\a" && selected[1].path == L"C:\\c" &&
+              selected[2].path == L"D:\\x",
+          "só os marcados, na ordem dos buckets");
+    Check(CollectSelectedItems(result, {}).empty(), "sem seleção, nada vai para a limpeza");
+}
+
 } // namespace
 
 int main() {
+    TestCollectSelectedItems();
     TestGroupingByExistenceChance();
     TestFolderAndName();
     TestGroupingBySizeDescending();

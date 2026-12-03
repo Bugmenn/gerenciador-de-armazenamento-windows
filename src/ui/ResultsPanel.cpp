@@ -122,7 +122,12 @@ void DrawCategoryDonut(UiState& state) {
     ImVec2 center;
     int hovered = DrawInlineSegmentedDonut(radius, 20.0f, slices.data(), static_cast<int>(slices.size()),
                                            U32(theme::kBorder), &center);
-    if (state.selfTest) state.selfTestProbe = SelfTestProbe{center, radius, hovered};
+    if (state.selfTest) {
+        // Campo a campo: reatribuir a struct apagaria os widgets já registrados no frame.
+        state.selfTestProbe.donutCenter = center;
+        state.selfTestProbe.donutRadius = radius;
+        state.selfTestProbe.donutHovered = hovered;
+    }
 
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     std::string totalText = util::FormatSize(total);
@@ -152,7 +157,12 @@ void DrawCategoryDonut(UiState& state) {
     ImGui::BeginGroup();
     if (order.empty()) {
         ImGui::Dummy(ImVec2(0.0f, radius - ImGui::GetTextLineHeight()));
-        ImGui::TextDisabled("Nada encontrado nas categorias varridas.");
+        bool anyItems = false;
+        for (const auto& bucket : buckets) anyItems |= !bucket.items.empty();
+        // Pontos de restauração não têm tamanho conhecido: a rosca fica vazia,
+        // mas a lista abaixo tem itens.
+        ImGui::TextDisabled(anyItems ? "Itens encontrados sem tamanho conhecido (ex.: pontos de restauração)."
+                                     : "Nada encontrado nas categorias varridas.");
     }
     ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(6.0f, 1.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, ImVec2(0.0f, 0.5f));
@@ -232,6 +242,7 @@ void DrawGroupRow(UiState& state, std::size_t bucketIdx, BucketView& view, std::
                                                    ImGuiTreeNodeFlags_SpanAvailWidth,
                                      "%s", shown.c_str());
     if (byChance) ImGui::PopStyleColor();
+    if (state.selfTest) state.ProbeLastItem("grupo:" + util::WideToUtf8(group.folder));
     if (ImGui::IsItemHovered() && shown != folder) ImGui::SetTooltip("%s", folder.c_str());
     if (nowOpen != open) state.ToggleGroup(bucketIdx, groupIdx);
 
@@ -254,6 +265,7 @@ void DrawItemRow(UiState& state, std::size_t bucketIdx, const BucketView& view, 
     ImGui::TableSetColumnIndex(0);
     bool isSelected = row.item < sel.size() && sel[row.item];
     if (ImGui::Checkbox("##row", &isSelected) && row.item < sel.size()) sel[row.item] = isSelected;
+    if (state.selfTest) state.ProbeLastItem("sel:" + util::WideToUtf8(item.path));
 
     ImGui::TableSetColumnIndex(1);
     if (inGroup) ImGui::Indent(ImGui::GetTreeNodeToLabelSpacing());
@@ -268,7 +280,10 @@ void DrawItemRow(UiState& state, std::size_t bucketIdx, const BucketView& view, 
     else if (!item.evidence.empty())
         // Pasta-pai curta (Roaming/Local/LocalLow) antes dos motivos: "Foo"
         // de Roaming e de Local apareceriam iguais sem ela.
-        detail = util::WideToUtf8(std::wstring(FileNameOf(ParentFolder(item.path)))) + " - " + item.evidence;
+    {
+        std::string parent = util::WideToUtf8(std::wstring(FileNameOf(ParentFolder(item.path))));
+        detail = parent.empty() ? item.evidence : parent + " - " + item.evidence;
+    }
     else if (!inGroup && !view.groups[row.group].folder.empty())
         detail = util::WideToUtf8(view.groups[row.group].folder);
     if (!detail.empty()) {
@@ -301,7 +316,10 @@ void DrawItemRow(UiState& state, std::size_t bucketIdx, const BucketView& view, 
 
     ImGui::TableSetColumnIndex(3);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(util::FormatSize(item.sizeBytes).c_str());
+    if (item.category == Category::RestorePoints && item.sizeBytes == 0)
+        ImGui::TextDisabled("desconhecido");
+    else
+        ImGui::TextUnformatted(util::FormatSize(item.sizeBytes).c_str());
 }
 
 void DrawCategoryTable(UiState& state, std::size_t bucketIdx) {
@@ -416,6 +434,7 @@ void DrawCategoryHeaders(UiState& state) {
                              util::FormatSize(bucket.totalBytes) + " (" +
                              ItemCountText(bucket.items.size()) + ")###cat";
         bool open = ImGui::CollapsingHeader(header.c_str());
+        if (state.selfTest) state.ProbeLastItem(std::string("cat:") + CategoryKey(bucket.category));
         // Quadradinho com a cor da fatia, no espaço reservado antes do nome.
         ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
         float size = ImGui::GetTextLineHeight() * 0.7f;
@@ -492,19 +511,29 @@ void DrawResultsPanel(UiState& state) {
     ImGui::Separator();
     ImGui::Text("Total selecionado: %s (%s)", util::FormatSize(selectedBytes).c_str(),
                 ItemCountText(selection.count).c_str());
+    if (selection.unknownSize > 0)
+        ImGui::TextDisabled("+ %zu ponto(s) de restauração de tamanho desconhecido", selection.unknownSize);
     if (hiddenSelected > 0)
         ImGui::TextColored(theme::kWarning, "Inclui %s fora do filtro atual - eles também serão limpos.",
                            ItemCountText(hiddenSelected).c_str());
 
-    ImGui::BeginDisabled(cleaning || selectedBytes == 0);
+    // Pela contagem, não pelos bytes: ponto de restauração tem tamanho
+    // desconhecido (0) e nunca liberaria o botão.
+    ImGui::BeginDisabled(cleaning || selection.count == 0);
     if (ImGui::Button("Limpar selecionados", ImVec2(200, 0))) state.showCleanConfirmModal = true;
     ImGui::EndDisabled();
+    state.ProbeLastItem("limpar");
 
     if (state.showCleanConfirmModal) ImGui::OpenPopup("Confirmar limpeza");
     if (ImGui::BeginPopupModal("Confirmar limpeza", &state.showCleanConfirmModal,
                               ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::Text("Isso vai remover %zu item(ns), liberando %s.", selection.count,
-                   util::FormatSize(selection.bytes).c_str());
+        if (selection.unknownSize > 0)
+            ImGui::Text("Isso vai remover %zu item(ns), liberando %s + o espaço de %zu ponto(s) de restauração "
+                        "(tamanho desconhecido).",
+                        selection.count, util::FormatSize(selection.bytes).c_str(), selection.unknownSize);
+        else
+            ImGui::Text("Isso vai remover %zu item(ns), liberando %s.", selection.count,
+                        util::FormatSize(selection.bytes).c_str());
         if (hiddenSelected > 0)
             ImGui::TextColored(theme::kWarning, "%s não aparece(m) com o filtro atual.",
                                ItemCountText(hiddenSelected).c_str());
@@ -525,13 +554,17 @@ void DrawResultsPanel(UiState& state) {
 
         // A lista completa de itens (com paths) só precisa existir de fato no
         // clique do botão — não a cada frame enquanto o modal fica aberto.
-        if (ImGui::Button("Confirmar e limpar", ImVec2(180, 0))) {
+        bool confirmed = ImGui::Button("Confirmar e limpar", ImVec2(180, 0));
+        state.ProbeLastItem("confirmar");
+        if (confirmed) {
             state.StartClean(state.CollectSelectedItems(), state.currentScanIsAutoClean);
             state.showCleanConfirmModal = false;
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Cancelar", ImVec2(120, 0))) {
+        bool cancelled = ImGui::Button("Cancelar", ImVec2(120, 0));
+        state.ProbeLastItem("cancelar");
+        if (cancelled) {
             state.showCleanConfirmModal = false;
             ImGui::CloseCurrentPopup();
         }

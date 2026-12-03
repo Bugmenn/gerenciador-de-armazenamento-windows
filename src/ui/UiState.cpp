@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <ctime>
 #include <iterator>
+#include <unordered_set>
 
 namespace storagecleaner::ui {
 
@@ -95,7 +96,7 @@ void UiState::StartClean(const std::vector<ScanItem>& selected, bool automatic) 
         // UI thread, porque canonizar cada caminho faz I/O de metadados.
         RemoveProtectedItems(items, excluded);
         HistoryEntry entry = CleanItems(items, cleanProgress, cleanCancel, automatic, dryRun);
-        AppendHistoryEntry(entry);
+        AppendHistoryEntry(entry, historyPath);
         historyLoaded = false; // força recarregar na próxima abertura da aba Histórico
 
         {
@@ -106,17 +107,52 @@ void UiState::StartClean(const std::vector<ScanItem>& selected, bool automatic) 
     });
 }
 
-std::vector<ScanItem> UiState::CollectSelectedItems() const {
-    std::vector<ScanItem> result;
-    for (std::size_t bucketIdx = 0; bucketIdx < lastScanResult.buckets.size(); ++bucketIdx) {
-        const auto& bucket = lastScanResult.buckets[bucketIdx];
-        if (bucketIdx >= selection.size()) continue;
-        for (std::size_t itemIdx = 0; itemIdx < bucket.items.size(); ++itemIdx) {
-            if (itemIdx < selection[bucketIdx].size() && selection[bucketIdx][itemIdx])
-                result.push_back(bucket.items[itemIdx]);
+void UiState::StartRestore(std::size_t historyIndex, const std::vector<std::size_t>& itemIndices) {
+    // Simulação não muda nada de verdade — nem tirar da Lixeira.
+    if (dryRun || restoring.load() || historyIndex >= history.size() || itemIndices.empty()) return;
+    const HistoryEntry& entry = history[historyIndex];
+    std::vector<HistoryItemRecord> records;
+    for (std::size_t i : itemIndices)
+        if (i < entry.items.size() && !entry.items[i].restored) records.push_back(entry.items[i]);
+    if (records.empty()) return;
+
+    restoring.store(true);
+    restoreCancel.store(false);
+    restoreSummary.clear();
+    if (restoreThread.joinable()) restoreThread.join();
+    restoreThread = std::thread([this, records, timestamp = entry.timestamp, file = historyPath]() {
+        RestoreOutcome outcome;
+        outcome.entryTimestamp = timestamp;
+        outcome.statuses = RestoreFromRecycleBin(records, timestamp, &restoreCancel);
+        std::vector<std::wstring> restoredPaths;
+        for (std::size_t i = 0; i < records.size(); ++i) {
+            outcome.paths.push_back(records[i].path);
+            if (outcome.statuses[i] == RestoreStatus::Restored) restoredPaths.push_back(records[i].path);
         }
-    }
-    return result;
+        // Grava aqui (fora da UI thread): o histórico é reescrito inteiro.
+        if (!restoredPaths.empty()) MarkItemsRestored(timestamp, restoredPaths, file);
+        {
+            std::lock_guard<std::mutex> lock(restoreMutex);
+            pendingRestore = std::move(outcome);
+        }
+        restoring.store(false);
+    });
+}
+
+void UiState::ProbeLastItem(const std::string& id) {
+    if (!selfTest) return;
+    selfTestProbe.widgets[id] = SelfTestProbe::Rect{ImGui::GetItemRectMin(), ImGui::GetItemRectMax()};
+}
+
+std::vector<ScanItem> UiState::CollectSelectedItems() const {
+    return storagecleaner::CollectSelectedItems(lastScanResult, selection);
+}
+
+void UiState::RefreshHistoryRestorable() {
+    historyRestorable.assign(history.size(), 0);
+    for (std::size_t e = 0; e < history.size(); ++e)
+        for (const auto& item : history[e].items)
+            if (CanRestoreItem(history[e], item)) ++historyRestorable[e];
 }
 
 UiState::SelectionSummary UiState::GetSelectionSummary() const {
@@ -133,6 +169,8 @@ UiState::SelectionSummary UiState::GetSelectionSummary() const {
             if (permanent) summary.anyPermanent = true;
             ExistenceChance chance = bucket.items[itemIdx].existenceChance;
             if (chance == ExistenceChance::Medium || chance == ExistenceChance::High) summary.riskyHeuristic++;
+            if (bucket.category == Category::RestorePoints && bucket.items[itemIdx].sizeBytes == 0)
+                summary.unknownSize++;
         }
     }
     return summary;
@@ -354,6 +392,48 @@ void UiState::EnqueueBalloonTest() {
 }
 
 void UiState::Tick() {
+    // Resultado do "Restaurar": marca os itens na lista em memória (o disco já
+    // foi atualizado pela worker) e monta o resumo da aba Histórico.
+    std::optional<RestoreOutcome> restored;
+    {
+        std::lock_guard<std::mutex> lock(restoreMutex);
+        restored.swap(pendingRestore);
+    }
+    if (restored) {
+        std::size_t ok = 0, missing = 0, occupied = 0, failed = 0;
+        std::unordered_set<std::wstring> restoredPaths;
+        for (std::size_t i = 0; i < restored->statuses.size(); ++i) {
+            switch (restored->statuses[i]) {
+                case RestoreStatus::Restored:
+                    ++ok;
+                    restoredPaths.insert(restored->paths[i]);
+                    break;
+                case RestoreStatus::NotInRecycleBin: ++missing; break;
+                case RestoreStatus::OriginalPathOccupied: ++occupied; break;
+                case RestoreStatus::NotRestorable:
+                case RestoreStatus::Failed: ++failed; break;
+            }
+        }
+        // Uma passada só pela limpeza certa (um "Restaurar tudo" pode ter
+        // milhares de itens; isto roda na UI thread).
+        auto seconds = [](auto tp) {
+            return std::chrono::duration_cast<std::chrono::seconds>(tp.time_since_epoch()).count();
+        };
+        for (auto& entry : history) {
+            if (seconds(entry.timestamp) != seconds(restored->entryTimestamp)) continue;
+            for (auto& item : entry.items)
+                if (restoredPaths.count(item.path)) item.restored = true;
+            break;
+        }
+        RefreshHistoryRestorable();
+        restoreHadProblems = missing + occupied + failed > 0;
+        restoreSummary = std::to_string(ok) + " restaurado(s)";
+        if (missing) restoreSummary += "; " + std::to_string(missing) + " não estava(m) mais na Lixeira";
+        if (occupied)
+            restoreSummary += "; " + std::to_string(occupied) + " já existe(m) no lugar original (nada foi substituído)";
+        if (failed) restoreSummary += "; " + std::to_string(failed) + " falharam";
+    }
+
     if (testBalloons && !balloonTestQueued) {
         EnqueueBalloonTest();
         balloonTestQueued = true;

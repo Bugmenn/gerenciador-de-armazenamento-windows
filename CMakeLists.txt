@@ -65,6 +65,7 @@ add_executable(StorageCleaner WIN32
     src/cleaner/Cleaner.cpp
     src/cleaner/RecycleBinOps.cpp
     src/cleaner/VssRestorePoints.cpp
+    src/cleaner/RecycleRestore.cpp
     src/ui/App.cpp
     src/ui/Theme.cpp
     src/ui/UiState.cpp
@@ -115,6 +116,7 @@ target_link_libraries(StorageCleaner PRIVATE
     windowscodecs
     taskschd
     secur32
+    wbemuuid
 )
 
 enable_testing()

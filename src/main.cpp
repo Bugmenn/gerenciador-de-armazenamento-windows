@@ -44,16 +44,28 @@ bool IsProcessElevated(DWORD pid) {
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdLine, int) {
-    // --ui-selftest <pasta>: roteiro automático da UI com dados fictícios. Não
-    // lê nem grava config.json/history.json nem exclui nada, então dispensa o
-    // mutex de instância única — roda mesmo com o app do usuário aberto.
+    // --ui-selftest <pasta>: roteiro automático da UI com dados fictícios, sem
+    // ler nem gravar config.json/history.json e sem excluir nada.
+    // --ui-selftest-limpeza <pasta>: roteiro de cliques que limpa e restaura de
+    // verdade, mas só arquivos-dummy que ele cria, com histórico na pasta dele.
+    // Nenhum dos dois toca dados do usuário, então dispensam o mutex de
+    // instância única e rodam mesmo com o app do usuário aberto.
     std::wstring selfTestDir;
+    auto selfTestKind = storagecleaner::ui::SelfTestKind::Screens;
     std::wstring benchmarkReport;
     {
         int argc = 0;
         LPWSTR* argv = ::CommandLineToArgvW(::GetCommandLineW(), &argc);
         for (int i = 1; argv && i + 1 < argc; ++i) {
             if (std::wstring(argv[i]) == L"--ui-selftest") selfTestDir = argv[i + 1];
+            if (std::wstring(argv[i]) == L"--ui-selftest-limpeza") {
+                selfTestDir = argv[i + 1];
+                selfTestKind = storagecleaner::ui::SelfTestKind::CleanRestore;
+            }
+            if (std::wstring(argv[i]) == L"--ui-selftest-pontos") {
+                selfTestDir = argv[i + 1];
+                selfTestKind = storagecleaner::ui::SelfTestKind::RestorePoints;
+            }
             if (std::wstring(argv[i]) == L"--scan-benchmark") benchmarkReport = argv[i + 1];
         }
         if (argv) ::LocalFree(argv);
@@ -65,7 +77,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdLine, int) {
         std::error_code ec;
         std::filesystem::create_directories(selfTestDir, ec);
         if (ec) return 100;
-        return storagecleaner::ui::RunApp(false, true, false, selfTestDir);
+        const bool realClean = selfTestKind == storagecleaner::ui::SelfTestKind::CleanRestore;
+        return storagecleaner::ui::RunApp(false, !realClean, false, selfTestDir, selfTestKind);
     }
 
     // "--startup" e' passado pela propria tarefa de auto-inicio do Windows

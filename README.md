@@ -209,6 +209,16 @@ confirmação, histórico), mas a limpeza **não exclui nada**: o histórico
 registra o que *seria* liberado, marcado como "(simulação)". Uma limpeza
 automática simulada não adia a próxima limpeza automática real.
 
+## Histórico e Restaurar
+
+A aba Histórico lista cada limpeza (data, quanto liberou, manual ou
+automática). Clicando numa limpeza, aparece a lista dos arquivos removidos,
+com tamanho e categoria. Cada arquivo que foi para a Lixeira tem o botão
+**Restaurar**, que o devolve ao lugar original, e cada limpeza tem
+**Restaurar tudo**. Se já existir outro arquivo no lugar original, nada é
+substituído; se a Lixeira já foi esvaziada, o app avisa. Lixeira esvaziada e
+pontos de restauração não têm como voltar; simulações não removeram nada.
+
 ## Administrador
 
 O app roda sempre como Administrador — é o que permite verificar pontos de

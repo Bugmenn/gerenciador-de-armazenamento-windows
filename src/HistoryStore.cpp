@@ -9,6 +9,8 @@
 
 #include <filesystem>
 #include <fstream>
+#include <mutex>
+#include <unordered_set>
 
 namespace fs = std::filesystem;
 using json = nlohmann::json;
@@ -42,6 +44,7 @@ json ToJson(const HistoryItemRecord& item) {
     j["path"] = util::WideToUtf8(item.path);
     j["sizeBytes"] = item.sizeBytes;
     j["category"] = CategoryKey(item.category);
+    if (item.restored) j["restored"] = true;
     return j;
 }
 
@@ -52,6 +55,7 @@ HistoryItemRecord ItemFromJson(const json& j) {
     Category category = Category::TempFiles;
     CategoryFromKey(j.value("category", std::string()), category);
     item.category = category;
+    item.restored = j.value("restored", false);
     return item;
 }
 
@@ -96,10 +100,35 @@ HistoryEntry EntryFromJson(const json& j) {
     return entry;
 }
 
+// A limpeza e o "Restaurar" rodam em workers diferentes e os dois fazem
+// ler -> alterar -> gravar no mesmo arquivo (e no mesmo .tmp): sem a trava,
+// uma gravação apagaria a outra.
+std::mutex& HistoryFileMutex() {
+    static std::mutex mutex;
+    return mutex;
+}
+
+// Escrita atômica: .tmp + rename, para não corromper o histórico se o
+// processo cair no meio.
+void SaveHistory(const std::vector<HistoryEntry>& entries, const fs::path& file) {
+    json arr = json::array();
+    for (const auto& e : entries) arr.push_back(ToJson(e));
+
+    std::error_code ec;
+    fs::create_directories(file.parent_path(), ec);
+    fs::path tmpPath = file;
+    tmpPath += L".tmp";
+    {
+        std::ofstream out(tmpPath);
+        out << arr.dump(2);
+    }
+    ::MoveFileExW(tmpPath.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING);
+}
+
 } // namespace
 
-std::vector<HistoryEntry> LoadHistory() {
-    std::ifstream in(HistoryPath());
+std::vector<HistoryEntry> LoadHistory(const fs::path& file) {
+    std::ifstream in(file.empty() ? HistoryPath() : file);
     if (!in.is_open()) return {};
 
     try {
@@ -113,8 +142,10 @@ std::vector<HistoryEntry> LoadHistory() {
     }
 }
 
-void AppendHistoryEntry(const HistoryEntry& entry) {
-    std::vector<HistoryEntry> entries = LoadHistory();
+void AppendHistoryEntry(const HistoryEntry& entry, const fs::path& fileOrDefault) {
+    const fs::path file = fileOrDefault.empty() ? HistoryPath() : fileOrDefault;
+    std::lock_guard<std::mutex> lock(HistoryFileMutex());
+    std::vector<HistoryEntry> entries = LoadHistory(file);
 
     HistoryEntry capped = entry;
     if (capped.items.size() > HistoryEntry::kMaxItemsPerEntry)
@@ -131,21 +162,26 @@ void AppendHistoryEntry(const HistoryEntry& entry) {
                       entries.end() - static_cast<std::ptrdiff_t>(HistoryEntry::kMaxEntries));
     }
 
-    json arr = json::array();
-    for (const auto& e : entries) arr.push_back(ToJson(e));
+    SaveHistory(entries, file);
+}
 
-    fs::path dir = AppDataDir();
-    std::error_code ec;
-    fs::create_directories(dir, ec);
-
-    fs::path finalPath = HistoryPath();
-    fs::path tmpPath = finalPath;
-    tmpPath += L".tmp";
-    {
-        std::ofstream out(tmpPath);
-        out << arr.dump(2);
+void MarkItemsRestored(std::chrono::system_clock::time_point entryTimestamp,
+                       const std::vector<std::wstring>& itemPaths, const fs::path& file) {
+    const fs::path target = file.empty() ? HistoryPath() : file;
+    std::lock_guard<std::mutex> lock(HistoryFileMutex());
+    std::vector<HistoryEntry> entries = LoadHistory(target);
+    const std::int64_t wanted = ToUnixSeconds(entryTimestamp);
+    const std::unordered_set<std::wstring> paths(itemPaths.begin(), itemPaths.end());
+    bool changed = false;
+    for (auto& entry : entries) {
+        if (ToUnixSeconds(entry.timestamp) != wanted) continue;
+        for (auto& item : entry.items)
+            if (!item.restored && paths.count(item.path)) {
+                item.restored = true;
+                changed = true;
+            }
     }
-    ::MoveFileExW(tmpPath.c_str(), finalPath.c_str(), MOVEFILE_REPLACE_EXISTING);
+    if (changed) SaveHistory(entries, target);
 }
 
 std::optional<std::chrono::system_clock::time_point> LastAutoCleanTimestamp() {

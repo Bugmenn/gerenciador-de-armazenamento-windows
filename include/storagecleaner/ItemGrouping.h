@@ -54,6 +54,12 @@ std::vector<ItemGroup> GroupItemsByExistenceChance(const std::vector<ScanItem>& 
                                                    const ItemFilter& filter, ItemSortKey sortKey,
                                                    bool descending);
 
+// Itens marcados nas checkboxes (`selection` é paralelo a cada bucket), na
+// ordem dos buckets — exatamente o que vai para CleanItems. Seleção menor que
+// o bucket conta o resto como desmarcado.
+std::vector<ScanItem> CollectSelectedItems(const ScanResult& result,
+                                           const std::vector<std::vector<bool>>& selection);
+
 // Bytes encontrados por letra de unidade (maiúscula), para a rosca de cada
 // unidade no Painel. Itens sem caminho "X:\..." (Lixeira, shadow copies) não
 // entram: não dá para saber de qual unidade vêm.

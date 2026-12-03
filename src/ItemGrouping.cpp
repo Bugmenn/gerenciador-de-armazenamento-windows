@@ -133,6 +133,17 @@ std::vector<ItemGroup> GroupItemsByExistenceChance(const std::vector<ScanItem>& 
     return groups;
 }
 
+std::vector<ScanItem> CollectSelectedItems(const ScanResult& result,
+                                           const std::vector<std::vector<bool>>& selection) {
+    std::vector<ScanItem> selected;
+    for (std::size_t b = 0; b < result.buckets.size() && b < selection.size(); ++b) {
+        const auto& items = result.buckets[b].items;
+        for (std::size_t i = 0; i < items.size() && i < selection[b].size(); ++i)
+            if (selection[b][i]) selected.push_back(items[i]);
+    }
+    return selected;
+}
+
 std::map<wchar_t, std::uint64_t> CleanableBytesByDrive(const std::vector<CategoryBucket>& buckets) {
     std::map<wchar_t, std::uint64_t> byDrive;
     for (const auto& bucket : buckets) {
