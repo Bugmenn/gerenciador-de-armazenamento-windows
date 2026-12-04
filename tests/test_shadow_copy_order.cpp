@@ -65,6 +65,16 @@ void TestOrderOldestFirst() {
     Check(broken[0].id == L"{x}" && broken[1].id == L"{y}", "data ilegível: não mexe na lista");
 }
 
+void TestVssadminOracle() {
+    const std::string ran = "vssadmin 1.1 - ...\r\n";
+    Check(VssadminCountIsValid(0, ran + "HarddiskVolumeShadowCopy1", 1), "saída 0 com pontos: contagem vale");
+    Check(VssadminCountIsValid(1, ran + "Nenhum item que atenda a consulta encontrado.", 0),
+          "saída 1 sem pontos (Windows pt-BR): vale como 0");
+    Check(!VssadminCountIsValid(1, ran + "HarddiskVolumeShadowCopy1", 1), "saída 1 com linhas: erro");
+    Check(!VssadminCountIsValid(-1, "", 0), "não rodou: inválido");
+    Check(!VssadminCountIsValid(2, ran, 0), "outro código de erro: inválido");
+}
+
 } // namespace
 
 int main() {
@@ -72,6 +82,7 @@ int main() {
     TestCimInvalid();
     TestFormatCimLocal();
     TestOrderOldestFirst();
+    TestVssadminOracle();
     if (g_failures == 0) {
         std::printf("Todos os testes de ordenação de pontos de restauração passaram.\n");
         return 0;

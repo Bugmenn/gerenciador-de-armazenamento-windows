@@ -76,6 +76,15 @@ inline std::string FormatCimLocal(const std::wstring& text) {
     return out;
 }
 
+// Oráculo dos testes: a contagem de "HarddiskVolumeShadowCopy" na saída do
+// `vssadmin list shadows` só vale se ele de fato rodou. Com 0 pontos ele sai
+// com 1 ("nenhum item encontrado", texto traduzido); o cabeçalho "vssadmin"
+// prova que rodou sem depender do idioma.
+inline bool VssadminCountIsValid(int exitCode, const std::string& output, std::size_t count) {
+    if (output.find("vssadmin") == std::string::npos) return false;
+    return exitCode == 0 || (exitCode == 1 && count == 0);
+}
+
 // Mais antigos primeiro. O WMI não garante ordem; se alguma data não for
 // legível devolve false e não mexe na lista — quem chama não pode escolher
 // "todos menos os N mais recentes" sobre uma ordem desconhecida.

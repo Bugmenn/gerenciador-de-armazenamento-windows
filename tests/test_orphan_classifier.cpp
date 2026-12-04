@@ -102,6 +102,10 @@ void TestAutoCleanEligibility() {
     Check(!IsAutoCleanEligible(orphan), "órfão sem nível não entra");
     Check(IsAutoCleanEligible(ScanItem{L"C:\\t.tmp", 1, Category::TempFiles, L"", false}),
           "categoria não heurística entra");
+    Check(!IsAutoCleanEligible(ScanItem{L"{guid}", 0, Category::RestorePoints, L"", false}),
+          "ponto de restauração (permanente) nunca entra na limpeza automática");
+    Check(!IsAutoCleanEligible(ScanItem{L"C:\\$Recycle.Bin", 1, Category::RecycleBin, L"", true}),
+          "esvaziar a Lixeira (permanente) nunca entra na limpeza automática");
 }
 
 } // namespace

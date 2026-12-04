@@ -447,8 +447,9 @@ void UiState::Tick() {
 
         if (currentScanIsAutoClean && config.autoCleanMode == AutoCleanMode::AutoDelete) {
             // Disparo automático em modo "excluir sem perguntar": limpa direto,
-            // mas dos "Dados orfaos" só os de chance Baixa (IsAutoCleanEligible):
-            // ninguém confirma nada nesse fluxo.
+            // mas nunca Lixeira/pontos de restauração (sem volta) e, dos "Dados
+            // orfaos", só chance Baixa (IsAutoCleanEligible): ninguém confirma
+            // nada nesse fluxo.
             std::vector<ScanItem> autoItems;
             for (const auto& item : CollectSelectedItems())
                 if (IsAutoCleanEligible(item)) autoItems.push_back(item);

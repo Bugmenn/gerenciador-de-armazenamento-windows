@@ -166,9 +166,13 @@ void DrawSettingsPanel(UiState& state) {
         if (ImGui::RadioButton(AutoCleanModeName(mode), config.autoCleanMode == mode))
             config.autoCleanMode = mode;
     }
-    ImGui::TextDisabled(
-        "Dos \"Dados órfãos\", a limpeza automática só leva as pastas com chance Baixa de o "
-        "app ainda existir; Média e Alta exigem revisão manual.");
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped(
+        "A limpeza automática nunca esvazia a Lixeira nem apaga pontos de restauração (só a "
+        "manual, com confirmação). Dos \"Dados órfãos\", só leva as pastas com chance Baixa de "
+        "o app ainda existir; Média e Alta exigem revisão manual.");
+    ImGui::PopStyleColor();
+    state.ProbeLastItem("aviso-limpeza-automatica");
 
     ImGui::Separator();
     if (ImGui::Button("Salvar configurações", ImVec2(200, 0))) {

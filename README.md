@@ -69,7 +69,9 @@ automática só leva as de chance Baixa**. Tudo vai para a Lixeira.
 - **Limpeza automática agendada**: configurável para rodar todo dia, a cada
   7 dias, a cada 15 dias ou uma vez por mês, num horário definido. Dois
   modos: excluir automaticamente o que for encontrado, ou apenas escanear e
-  avisar por um balão na bandeja quanto foi encontrado. **O app nunca abre a
+  avisar por um balão na bandeja quanto foi encontrado. A exclusão automática
+  nunca esvazia a Lixeira nem apaga pontos de restauração (não têm volta);
+  isso só acontece numa limpeza manual, com confirmação. **O app nunca abre a
   janela nem rouba o foco sozinho** (o usuário pode estar jogando, digitando
   ou apresentando): a janela só abre se ele clicar no balão ou em "Abrir" no
   menu da bandeja. O próprio Windows adia os balões durante jogos em tela
@@ -178,29 +180,69 @@ uma gravação.
   sem chegar a chamar o `vssadmin` — e quando chamado, é sempre resolvido
   por caminho absoluto (nunca via busca no PATH do sistema), por segurança.
 
-## Build
+## Requisitos e como compilar
 
-Requer Windows (o projeto usa Win32, COM/`IFileOperation`, Shell APIs e VSS
-via `vssadmin`, além de um backend gráfico DirectX 11 — não compila nem
-executa em outro sistema operacional).
+O projeto só compila e roda no **Windows**: usa Win32, COM/`IFileOperation`,
+Shell APIs, WMI, `vssadmin` e DirectX 11.
+
+### Para só usar o `.exe` (baixado da página de releases)
+
+| O que | Observação |
+|---|---|
+| Windows 10 ou 11, 64 bits | |
+| [Visual C++ Redistributable 2015-2022 (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe) | a maioria dos PCs já tem |
+| Conta com permissão de Administrador | opcional: sem ela, pontos de restauração e cache do Windows Update ficam de fora (a tela avisa) |
+
+### Para compilar a partir do código-fonte
+
+| Dependência | Versão | Para quê |
+|---|---|---|
+| [Visual Studio 2022](https://visualstudio.microsoft.com/pt-br/vs/community/) (a edição Community é grátis) com a carga **"Desenvolvimento para desktop com C++"** | 17.x | traz o compilador MSVC v143 (C++20), o **Windows 10/11 SDK** e as **"Ferramentas CMake do C++ para Windows"** (CMake + Ninja). Confira no Visual Studio Installer que esses três itens estão marcados |
+| [Git](https://git-scm.com/download/win) no PATH | qualquer recente | o CMake baixa as bibliotecas abaixo com `git clone` |
+| Conexão com a internet | só no primeiro build | download das bibliotecas |
+
+Quem não quiser o Visual Studio completo pode usar as
+[Build Tools para Visual Studio 2022](https://visualstudio.microsoft.com/pt-br/downloads/#build-tools-for-visual-studio-2022)
+(mesma carga de C++; o componente "Ferramentas CMake do C++ para Windows" já
+traz o CMake) ou um [CMake](https://cmake.org/download/) 3.21 ou mais novo,
+que é a primeira versão com o gerador do Visual Studio 2022.
+
+Bibliotecas baixadas automaticamente pelo CMake (`FetchContent`), sem
+instalar nada à mão: **Dear ImGui** v1.91.0 e **nlohmann::json** v3.11.3.
+
+### Passo a passo
+
+```powershell
+git clone https://github.com/Bugmenn/gerenciador-de-armazenamento-windows.git
+cd gerenciador-de-armazenamento-windows
+```
+
+**Pelo Visual Studio:** *Arquivo > Abrir > Pasta* na pasta clonada. O Visual
+Studio detecta o `CMakeLists.txt` e configura sozinho, na configuração
+`x64-Debug`. Para a versão otimizada, use a lista de configurações na barra
+de ferramentas: *Gerenciar Configurações... > +* e adicione `x64-Release`.
+Depois use *Compilar > Compilar Tudo* e escolha `StorageCleaner.exe` como item
+de inicialização. O executável fica em `out\build\<configuração>\StorageCleaner.exe`.
+
+**Pela linha de comando:** abra o **"Developer PowerShell for VS 2022"** (menu
+Iniciar). Num PowerShell comum o compilador não fica no PATH. Rode:
 
 ```powershell
 cmake -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release
+.\build\Release\StorageCleaner.exe --dry-run   # modo simulação: não exclui nada
 ```
 
-Alternativa com MinGW:
+Ao abrir, o app pede elevação (aviso do UAC). Recusando, ele roda mesmo assim,
+sem as categorias que exigem Administrador.
+
+Alternativa com MinGW (não testada nas versões recentes):
 
 ```powershell
-cmake -B build -G "MinGW Makefiles"
+cmake -B build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release
 cmake --build build
+.\build\StorageCleaner.exe --dry-run
 ```
-
-O Dear ImGui e o `nlohmann::json` são baixados automaticamente pelo CMake
-(`FetchContent`) — não é preciso instalar nenhum SDK separado.
-
-Algumas operações (pontos de restauração) exigem executar o `.exe` como
-Administrador; sem isso, essa categoria é pulada e a UI mostra um aviso.
 
 ## Modo simulação
 
@@ -261,31 +303,53 @@ avisa quando há itens selecionados fora do que está à vista.
 
 ## Testes
 
+Depois do build, no mesmo "Developer PowerShell":
+
 ```powershell
-cmake --build build --target test_duplicate_grouping test_category_keys test_path_exclusion test_progress test_item_grouping
-ctest --test-dir build
+ctest --test-dir build -C Release
 ```
 
-Os testes cobrem só a lógica sem dependência de API do Windows (agrupamento
-de duplicados, chaves de categoria, pastas protegidas, progresso e o
-agrupamento/filtro da aba Resultados) — o restante (scanners, config,
-histórico) depende de Win32/COM/VSS e só builda numa máquina Windows real.
+São 12 testes:
+- **7 de lógica pura**, sem API do Windows: agrupamento de duplicados, chaves
+  de categoria, pastas protegidas, progresso, agrupamento/filtro da aba
+  Resultados, níveis dos dados órfãos e ordem dos pontos de restauração.
+- **5 no Windows real:**
+  - ciclo limpar → Histórico → Lixeira → Restaurar com arquivos criados pelo
+    próprio teste;
+  - listagem dos pontos de restauração (só leitura);
+  - três roteiros pela tela, descritos abaixo.
 
-Para a interface, `StorageCleaner.exe --ui-selftest <pasta>` roda um roteiro
-automático com dados fictícios, sem mostrar janela, sem ler/gravar a
-configuração e sem excluir nada: salva um PNG de cada tela e um `report.txt`
-com as conferências; o código de saída é o número de falhas.
+Os testes que mexem na Lixeira apagam e restauram só arquivos que eles mesmos
+criam em `%TEMP%`, e ao terminar não deixam nada para trás. Sem
+Administrador, o teste dos pontos de restauração aparece como "Not Run" e o
+roteiro de pontos registra "PULADO". Para cobri-los, rode o `ctest` num
+PowerShell aberto como Administrador.
+
+Os roteiros pela tela rodam o próprio `StorageCleaner.exe` com a janela
+escondida e cliques injetados nos controles reais. Cada um salva um PNG por
+passo e um `report.txt` na pasta indicada; o código de saída é o número de
+falhas.
+
+| Comando | O que faz |
+|---|---|
+| `--ui-selftest <pasta>` | percorre as telas com dados fictícios, sem ler nem gravar a configuração e sem excluir nada |
+| `--ui-selftest-limpeza <pasta>` | limpa e restaura de verdade 3 arquivos criados pelo teste |
+| `--ui-selftest-pontos <pasta>` | varre os pontos de restauração reais, abre a confirmação e cancela |
 
 ## Verificado
 
 Build completo (MSVC 19.44, Debug e Release) já foi compilado e rodado numa
 máquina Windows real: janela abre, renderização DirectX 11 funciona, varredura
 de disco real (temporários, cache de navegador, duplicados, logs, dados
-órfãos) encontra itens de verdade, seleção/limpeza pela UI funciona, e a
-release `v0.1.0` builda com 0 erros/0 warnings.
+órfãos) encontra itens de verdade, seleção/limpeza pela UI funciona, e o
+build sai com 0 erros/0 warnings. Também foi verificado rodando como
+Administrador: os pontos de restauração aparecem num Windows em português,
+porque a listagem é feita via WMI e não depende do idioma do `vssadmin`, e o
+"Restaurar" usa a Lixeira do próprio usuário.
 
-Ainda não verificado em uso real: comportamento do `vssadmin` em outras
-versões/idiomas do Windows, `IFileOperation` enviando para a Lixeira em
+Ainda não verificado em uso real: a listagem de pontos de restauração em
+outras versões do Windows (só o Windows 11 em português foi testado),
+`IFileOperation` enviando para a Lixeira em
 todos os cenários de permissão (arquivo em uso, sem permissão, etc.),
 registro de início automático, e a limpeza automática agendada rodando por
 um período longo sem supervisão.

@@ -27,15 +27,17 @@ int main() {
     }
     util::CommandResult cmd =
         util::RunCommandCaptureOutput(tool + L" list shadows /for=" + std::wstring(windowsDir, 2));
-    // Sem o oráculo, "app=0, vssadmin=0" passaria sem ter testado nada.
-    if (cmd.exitCode != 0) {
-        std::printf("FALHA  vssadmin saiu com %d (sem contagem de referência)\n", static_cast<int>(cmd.exitCode));
-        return 1;
-    }
     std::size_t expected = 0;
     for (std::size_t pos = cmd.output.find("HarddiskVolumeShadowCopy"); pos != std::string::npos;
          pos = cmd.output.find("HarddiskVolumeShadowCopy", pos + 1))
         ++expected;
+    // Sem o oráculo, "app=0, vssadmin=0" passaria sem ter testado nada. Com 0
+    // pontos o vssadmin sai com 1 ("nenhum item encontrado"); vale como
+    // contagem se ele de fato rodou (cabeçalho "vssadmin" na saída).
+    if (!VssadminCountIsValid(cmd.exitCode, cmd.output, expected)) {
+        std::printf("FALHA  vssadmin saiu com %d (sem contagem de referência)\n", static_cast<int>(cmd.exitCode));
+        return 1;
+    }
 
     std::vector<ShadowCopyInfo> shadows = ListShadowCopies();
     std::printf("pontos de restauração: app=%zu, vssadmin=%zu\n", shadows.size(), expected);

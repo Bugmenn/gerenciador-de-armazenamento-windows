@@ -133,11 +133,13 @@ void SelfTest::LoadRestorePointsFixture() {
         std::wstring tool = util::SystemToolPath(L"vssadmin");
         util::CommandResult cmd;
         if (!tool.empty()) cmd = util::RunCommandCaptureOutput(tool + L" list shadows /for=" + std::wstring(windowsDir, 2));
-        // Sem o oráculo, "0 = 0" passaria sem ter testado nada.
-        shadowOracleOk_ = !tool.empty() && cmd.exitCode == 0;
         for (std::size_t pos = cmd.output.find("HarddiskVolumeShadowCopy"); pos != std::string::npos;
              pos = cmd.output.find("HarddiskVolumeShadowCopy", pos + 1))
             ++expectedShadows_;
+        // Sem o oráculo, "0 = 0" passaria sem ter testado nada.
+        shadowOracleOk_ = !tool.empty() && VssadminCountIsValid(cmd.exitCode, cmd.output, expectedShadows_);
+        if (shadowOracleOk_ && expectedShadows_ == 0)
+            Info("o Windows não tem pontos de restauração agora: passos de clique na lista não se aplicam");
     }
     state_.StartScan();
 }
@@ -662,6 +664,16 @@ void SelfTest::BuildScript() {
                               if (item.existenceChance != ExistenceChance::Low) onlyLow = false;
                           }
                           Check(eligible == 1 && onlyLow, "limpeza automática só levaria o órfão de chance Baixa");
+                          // O fixture tem Lixeira e ponto de restauração marcados:
+                          // exclusão permanente nunca vai sem confirmação.
+                          std::size_t permanentSelected = 0, permanentAuto = 0;
+                          for (const auto& item : state_.CollectSelectedItems()) {
+                              if (!IsPermanentCategory(item.category)) continue;
+                              ++permanentSelected;
+                              if (IsAutoCleanEligible(item)) ++permanentAuto;
+                          }
+                          Check(permanentSelected >= 2 && permanentAuto == 0,
+                                "limpeza automática nunca leva Lixeira nem pontos de restauração");
                       }});
 
     steps_.push_back({"historico-itens", [this] { state_.requestedTab = 3; }, [] {}});
@@ -674,6 +686,24 @@ void SelfTest::BuildScript() {
               "item já restaurado não tem botão");
         Check(state_.selfTestProbe.widgets.count("restaurar-tudo:1") == 0, "simulação não tem Restaurar tudo");
     }, 6, false, "hist:0"});
+
+    steps_.push_back({"configuracoes-automatica",
+                      [this] {
+                          state_.requestedTab = 2;
+                          pendingScrollMainY_ = 100000.0f; // o aviso fica no fim da aba
+                      },
+                      [this] {
+                          auto it = state_.selfTestProbe.widgets.find("aviso-limpeza-automatica");
+                          Check(it != state_.selfTestProbe.widgets.end(),
+                                "Configurações mostram que a automática não leva exclusão permanente");
+                          if (it != state_.selfTestProbe.widgets.end()) {
+                              float width = it->second.max.x - it->second.min.x;
+                              float height = it->second.max.y - it->second.min.y;
+                              Check(width <= ImGui::GetIO().DisplaySize.x && height > ImGui::GetTextLineHeight(),
+                                    "o aviso quebra linha dentro da janela");
+                          }
+                      },
+                      6});
 
     steps_.push_back({"confirmacao-orfaos",
                       [this] {
@@ -718,9 +748,11 @@ void SelfTest::BeforeNewFrame() {
     io.AddMousePosEvent(mousePos_.x, mousePos_.y);
     // Os painéis repreenchem neste frame só o que está de fato na tela.
     state_.selfTestProbe.widgets.clear();
-    // Só depois de um frame do passo: no primeiro frame do app a janela
-    // principal ainda não existe.
-    if (pendingScrollMainY_ >= 0.0f && framesInStep_ > 0) {
+    // Só depois de dois frames do passo: no primeiro frame do app a janela
+    // principal ainda não existe, e numa troca de aba o conteúdo novo só
+    // tem altura no frame seguinte (antes disso o ImGui limita a rolagem
+    // pela altura da aba anterior).
+    if (pendingScrollMainY_ >= 0.0f && framesInStep_ > 1) {
         if (ImGuiWindow* main = ImGui::FindWindowByName("StorageCleanerMain")) {
             ImGui::SetScrollY(main, pendingScrollMainY_);
             pendingScrollMainY_ = -1.0f;

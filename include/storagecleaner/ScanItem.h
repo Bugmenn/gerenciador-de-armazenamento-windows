@@ -136,8 +136,11 @@ struct ScanItem {
 
 // A limpeza automática nunca leva um órfão que pode pertencer a um app
 // ainda instalado: da categoria heurística, só os de chance Baixa (decisão
-// do usuário). Na revisão manual quem decide é ele.
+// do usuário). Também nunca leva exclusão permanente (esvaziar a Lixeira,
+// pontos de restauração): ninguém confirma nada nesse fluxo e não há volta.
+// Na revisão manual quem decide é ele.
 inline bool IsAutoCleanEligible(const ScanItem& item) {
+    if (IsPermanentCategory(item.category)) return false;
     return !IsHeuristicCategory(item.category) || item.existenceChance == ExistenceChance::Low;
 }
 

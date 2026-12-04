@@ -85,9 +85,10 @@ std::vector<ShadowCopyInfo> ListShadowCopies(const std::atomic<bool>* cancel) {
         ::SysFreeString(wql);
         ::SysFreeString(query);
         if (ok) {
-            // Ferramenta do sistema sempre com prazo (CLAUDE.md): espera em fatias
-            // curtas para atender ao cancelamento e desiste no prazo total. Lista
-            // incompleta não serve — a escolha dos N mais recentes depende de ver todos.
+            // Ferramenta do sistema sempre com prazo (evita travar um processo
+            // elevado): espera em fatias curtas para atender ao cancelamento e
+            // desiste no prazo total. Lista incompleta não serve — a escolha dos
+            // N mais recentes depende de ver todos.
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
             for (ComPtr<IWbemClassObject> row; ; row.Reset()) {
                 if ((cancel && cancel->load()) || std::chrono::steady_clock::now() > deadline) {
